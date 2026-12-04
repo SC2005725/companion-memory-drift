@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'src/webui*', '.github/workflows/apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 构建共生 Companion Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: 构建 APK（debug 签名，自用可装）
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: 归集产物
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/gongsheng-companion-v1.1-debug.apk
+          ls -la dist/
+
+      - name: 上传构建产物（Actions 页面可下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: gongsheng-companion-apk
+          path: dist/gongsheng-companion-v1.1-debug.apk
+
+      - name: 挂到 GitHub Release（Releases 页面直接下载）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v1.1
+          name: 共生 Companion Android 客户端 v1.1
+          body: |
+            多节点统一外壳客户端（Local Wi-Fi / Tailscale / Cloud Gateway / 离线直连同屏，节点切换合并在「设置」页）。
+
+            ## 安装
+            1. 下载下方 `gongsheng-companion-v1.1-debug.apk`
+            2. 手机允许「安装未知来源应用」后安装
+            3. 在顶部「设置」页一键粘贴或配置桌面服务地址与令牌
+
+            ## 隐私
+            APK 内**不含**任何个人域名、令牌或 API Key。
+          files: dist/gongsheng-companion-v1.1-debug.apk
+          overwrite_files: true

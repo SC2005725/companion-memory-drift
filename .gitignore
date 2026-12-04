@@ -54,4 +54,5 @@ personality/_transitions.jsonl
 personality/assessment_sessions/
 config/notify_prefs.json
 config/mobile_node.json
+reminders.json
 
