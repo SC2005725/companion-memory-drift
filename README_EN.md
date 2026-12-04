@@ -1,29 +1,19 @@
-<!-- README_SYNC: source=working-tree; updated=2026-10-25 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-04 -->
 
 <p align="center">
   <a href="./README.md">简体中文</a> · English
 </p>
 
-# Companion
+# Companion (共生)
 
-**An open-source engineering project exploring long-term companionship with AI.**
+**Auditable long-term AI companionship & multi-node continuity — append-only versioned memory, deterministic relationship derivation, dynamic cognitive profiling, SSE streaming UI, unified Android shell, and bidirectional stdio MCP.**
 
-Companion tries to let an AI's replies draw on shared history through
-**traceable long-term memory, relationship state, and a continuous-interaction model** —
-and studies how those mechanisms affect what it says and does next.
+Companion builds **traceable long-term memory, replayable relationship states, self/user/cognitive modeling, and cross-environment subject continuity** using minimal Python stdlib engineering — so every memory, tone shift, API cost, and external tool call remains explainable and inspectable.
 
-> **Origin and design assumptions**
+> **Why Companion**
 >
-> Companion started from a question about relational AI: give an AI an initial persona
-> and a limited past, let it live alongside one person for a long time — can it grow
-> memories, judgements and behaviour that are its own?
->
-> **That question is still the starting point, but the project is no longer just that
-> experiment.** It is now an engineering project built around long-term memory,
-> relationship state and continuous interaction — memory, relationship, persona,
-> user model, self model and emotion are each becoming **runnable, testable and
-> traceable** modules. What was revised by engineering practice is recorded in
-> [`docs/feasibility.md`](docs/feasibility.md) (Chinese).
+> Most AI companion wrappers bolt a vector DB onto a static prompt: edits disappear silently, relationships drift unpredictably, and switching between desktop, mobile, and IDE clients fractures the identity.
+> Companion answers a concrete engineering question: **give an AI a guarded baseline persona and a bounded past — how can it accumulate verifiable memories, judgements, and cross-node continuity over time?** Engineering notes live in [`docs/feasibility.md`](docs/feasibility.md) (Chinese).
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/)
@@ -79,21 +69,18 @@ and studies how those mechanisms affect what it says and does next.
 
 The plant in the examples ("that jasmine") comes from a **de-identified demo** and contains no identifying information.
 
-**This is not a finished product.** The project deliberately does not build an emotion engine, an avatar or a push system. Some capabilities have only been verified on isolated copies, never over long real use. Known limitations are listed honestly below.
+**Scope**: built for **auditable research and self-hosted multi-device companionship**. Runtime data directories remain gitignored so personal logs and keys stay on your own machine.
 
 ---
 
 ## Core features
 
-- **Memory** — versions are append-only and never overwritten; every version carries SHA-256. Automatic consolidation runs in batches of 20 turns.
-- **Classification and tiers** — 8 categories plus `core` / `experience` / `archive` tiers.
-- **Decay without forgetting** — time decay has a **floor** (0.35), so old memories are never dropped for being old. If a timestamp is unknown, the item **does not decay at all**.
-- **Conflict handling** — when facts conflict, history and provenance are kept; real deletion requires evidence.
-- **Relationship** — state is **derived deterministically** from an event stream (pure functions, replayable), not a counter.
-- **Two models** — `user_model` (how she sees you) and `self_model` (how she adapts her own approach), both revised by her from real feedback. `self_model` is scoped to the **"how" layer** only.
-- **Persona coordination** — a static stable base + static initial profile + a **dynamic expression adjustment**. Relationship affects tone, but cannot rewrite character.
-- **Proactivity** — heartbeat checks plus pending intentions; **choosing not to act is also a decision, and it is logged.**
-- **Tool layer** — three permission tiers (`read` / `write` / `execute`), every call accounted for, bound to no particular agent platform.
+- **Memory** — append-only SHA-256 versioned snapshots (`core` / `experience` / `archive` tiers), 0.35 decay floor, provenance tracking, and conflict history.
+- **Relationship & Emotion** — relationship state derived deterministically from replayable event streams; emotion kept as explicit numeric bookkeeping.
+- **Dynamic Cognitive Model V2.0 + Dual Models** — `user_model`, `self_model`, and three-tier cognitive assessments (`quick` / `standard` / `v2_deep`) with contradiction tracking and reversible persona card switching.
+- **Guardrailed Persona & SSE UI** — SHA-256-guarded persona base + zero-framework SSE streaming WebUI (`/api/chat/stream`) with tool-fence filtering.
+- **Cross-Node Continuity** — `companion_core` event ledger + unified Android shell (`android/`: Local LAN / Tailscale / Cloud Gateway / Offline Direct) + Muse WeChat heartbeat bridge.
+- **Bidirectional MCP** — stdlib `stdio` MCP Server (`src/mcp_server.py`: read-only recall + pending proposals) and MCP Client (`src/tools/mcp_adapter.py`) behind `read` / `write` / `execute` permission gates.
 
 ---
 
@@ -110,15 +97,11 @@ cp .env.example .env                      # fill in your own API key
 python src/main.py ui                     # open the local chat UI
 ```
 
-### Verify it works without spending anything
+### Verify everything offline (zero API spend)
 
 ```bash
-python src/selftest_memory.py
-python src/selftest_companion.py
-python src/selftest_persona_state.py
-python src/selftest_merge.py
-python src/selftest_tools.py
-python src/dryrun.py
+python -X utf8 tests/run_all.py
+python -X utf8 src/dryrun.py
 ```
 
 ---
@@ -432,6 +415,19 @@ The ledger is `logs/ledger.jsonl` — one record per call, including cache-hit t
 - **There is no delete or modify command** — deliberate.
 - Any test that might touch data runs on a **copy** first.
 - **Never point `--clean`-style commands at a real project.**
+
+---
+
+## 15. Open Ecosystem & Multi-Node Updates (V1.1)
+
+- **Bidirectional MCP Support (Pure Python stdlib JSON-RPC 2.0 over stdio)**:
+  - **MCP Server** (`src/mcp_server.py`): run `python -X utf8 src/mcp_server.py` to expose `companion_memory_recall`, `companion_user_model`, `companion_state`, `companion://...` resources, and `companion_memory_propose` (routes proposals into the pending adjudication ledger without mutating raw/versioned memory).
+  - **MCP Client** (`src/tools/mcp_adapter.py`): configure external stdio servers under `mcp_servers` in `config/settings.json`; tools are auto-discovered into `ToolRegistry` under the `read` / `write` / `execute` permission gate.
+- **SSE Streaming & Dynamic Cognitive Profiler**:
+  - `POST /api/chat/stream` streams assistant tokens live while filtering internal tool protocol fences, with automatic fallback to `/api/chat`.
+- **Unified Android Shell (`android/`)**:
+  - Local LAN, Tailscale, Cloud Gateway, and Offline Direct mode share the same embedded WebUI conversation UI, with node switching unified inside Settings.
+- **Offline Test Suite**: run `python -X utf8 tests/run_all.py` (isolated temporary DBs, zero LLM API spend).
 
 ---
 

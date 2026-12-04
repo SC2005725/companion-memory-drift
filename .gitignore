@@ -1,4 +1,4 @@
-# ============ 密钥：绝对不要提交 ============
+# ============ 瀵嗛挜锛氱粷瀵逛笉瑕佹彁浜� ============
 .env
 
 # ============ Python ============
@@ -8,9 +8,9 @@ __pycache__/
 .venv/
 venv/
 
-# ============ 运行期数据：含真实记忆与对话，一律不进版本库 ============
-# 这些目录里是**使用者自己的**记忆、对话与模型状态。
-# 克隆者第一次运行时由程序自行创建。
+# ============ 杩愯�鏈熸暟鎹�細鍚�湡瀹炶�蹇嗕笌瀵硅瘽锛屼竴寰嬩笉杩涚増鏈�簱 ============
+# 杩欎簺鐩�綍閲屾槸**浣跨敤鑰呰嚜宸辩殑**璁板繂銆佸�璇濅笌妯″瀷鐘舵€併€�
+# 鍏嬮殕鑰呯�涓€娆¤繍琛屾椂鐢辩▼搴忚嚜琛屽垱寤恒€�
 conversation/
 memory/versions/
 memory/changelog/
@@ -22,7 +22,7 @@ notes/
 recall/
 logs/
 
-# ============ 其它 ============
+# ============ 鍏跺畠 ============
 *.db
 *.db-journal
 *.db-wal
@@ -30,10 +30,28 @@ logs/
 .DS_Store
 Thumbs.db
 
-# �浵ê�㣺ָ��ê��ʱ����ʵ���ģ����¡��û����Щ���ݣ����ϻ��� verify ��
+# 存档锚点：指向锚定时的真实库规模，克隆者没有那些数据，带上会让 verify 误报
 experiments/first_archive.json
 
 
-# �ĵ�վ�������CI ���ɣ�����⣩
+# 文档站构建产物（CI 生成，不入库）
 site/
+
+# Android 构建产物、密钥签名与打包期同步的前端资产
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/webui/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+deploy/muse/*.zip
+personality/_archives/
+personality/_transitions.jsonl
+personality/assessment_sessions/
+config/notify_prefs.json
+config/mobile_node.json
 

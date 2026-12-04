@@ -37,26 +37,11 @@ jobs:
       # 注意：selftest_llm_exit 需要**真实 API Key**（它验证 doctor --online /
       # webui._env_test 是否经 call_model 记账），因此不放进离线 CI。
       # 本地有真 Key 时请单独跑：python src/selftest_llm_exit.py
-      - name: 跑离线自测
+      - name: 跑全量离线测试
         shell: bash
         run: |
-          set -o pipefail
-          fail=0
-          for t in selftest_memory selftest_companion selftest_persona_state \
-                   selftest_merge selftest_tools selftest_router \
-                   selftest_p0_capture selftest_p2_conflict selftest_memory_source; do
-            echo "=================== $t ==================="
-            if ! python "src/$t.py"; then
-              echo "::error::$t 失败"
-              fail=1
-            fi
-          done
-          echo "=================== dryrun ==================="
-          if ! python src/dryrun.py; then
-            echo "::error::dryrun 失败"
-            fail=1
-          fi
-          exit $fail
+          python -X utf8 -u tests/run_all.py
+          python -X utf8 -u src/dryrun.py
 
       - name: 确认没有运行期数据被写进仓库
         run: |

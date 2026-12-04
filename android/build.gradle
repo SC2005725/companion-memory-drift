@@ -1,0 +1,4 @@
+// 根构建脚本。AGP 8.5 需要 JDK 17。
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

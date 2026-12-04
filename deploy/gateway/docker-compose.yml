@@ -1,0 +1,13 @@
+services:
+  companion-gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/gateway/Dockerfile
+    container_name: companion-gateway
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    env_file:
+      - gateway.env
+    volumes:
+      - ./data:/app/data

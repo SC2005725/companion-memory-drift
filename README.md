@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=working-tree; updated=2026-10-25 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-04 -->
 
 <p align="center">
   简体中文 · <a href="./README_EN.md">English</a>
@@ -6,22 +6,15 @@
 
 # 共生 Companion
 
-**一个探索 AI 长期陪伴的开源工程项目。**
+**可验证的 AI 长期陪伴与多端协同工程：不可变长期记忆 · 确定性关系演化 · 个人动态认知模型 · 双向 MCP 协议 · 桌面 / Web SSE / Android 多节点统一端。**
 
-共生（Companion）尝试通过**可追溯的长期记忆、关系状态与持续互动机制**，
-让 AI 的回应能够结合共同经历，并研究这些机制如何影响它后续的表达与行为。
+共生（Companion）围绕**可追溯的长期记忆、确定性关系状态、动态认知模型与跨环境主体连续性**构建 —— 让 AI 的回应真正结合共同经历，同时保持每条记忆、每次关系变化、每笔开销和每个外部工具调用都可审计、可回滚、可脱敏导出。
 
-> **项目起源与设计假设**
+> **为什么做「共生」**
 >
-> 共生最初源于对「关系型 AI 长期互动与记忆变化」的探索 ——
-> 给一个 AI 初始人格和有限过去，让它长期和一个人相处，它能否逐渐长出
-> 属于自己的记忆、判断与行为。
->
-> **那个问题意识仍然是起点，但项目已不只是那个实验。**
-> 现在它是一个围绕长期记忆、关系状态与持续互动机制展开的 AI 陪伴系统工程 ——
-> 记忆、关系、人格、用户模型、自我模型与情绪各自成为**可运行、可测试、可追踪**的模块。
-> 最初的设想与后来被工程实践修正的地方，记录在
-> [`docs/feasibility.md`](docs/feasibility.md)。
+> 绝大多数 AI 陪伴项目只靠一段 System Prompt 加向量库拼上下文，记忆改了不可考、关系变化靠随机数或大模型瞎猜、换个端（桌面 / 手机 / Cursor）就像换了个人。
+> 共生用纯粹、确定、零冗余依赖的工程方法回答一件事：**给一个 AI 初始人格与有限过去，让它长期和一个人相处，如何长出真实可验证的记忆、判断、边界与跨端连续性？**
+> 最初的研究假设与工程取舍记录在 [`docs/feasibility.md`](docs/feasibility.md)。
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/)
@@ -86,8 +79,7 @@
 
 示例中出现的「那盆茉莉」取自一段**脱敏演示**，不含任何身份信息。
 
-**这不是成品。** 本项目刻意不做情感引擎、外观与推送系统；
-部分能力只有隔离副本验证，未经长期真实运行。文档站里有如实列出的已知限制。
+**定位说明**：本项目聚焦**可审计研究与个人自托管多端陪伴**，数据目录默认全部 `.gitignore`，不采集也不上传任何用户对话或密钥。
 
 ---
 
@@ -95,14 +87,14 @@
 
 | 机制 | 做法 |
 |---|---|
-| **记忆** | 版本只追加、永不覆盖；每版带 SHA-256。自动整理每 20 轮一批 |
-| **分类与分层** | 7 个类别 + `core` / `experience` / `archive` 三层 |
+| **记忆** | 版本只追加、永不覆盖；每版带 SHA-256。自动整理与冲突保留可追溯 |
+| **分类与分层** | 7 个类别 + `core` / `experience` / `archive` 三层 + 来源标记 |
 | **衰减** | 有**下限**（0.35）—— 不因久远删除重要记忆；时间未知则**完全不衰减** |
-| **关系** | 状态由事件流**确定性推导**（纯函数、可重放），不是计数器 |
-| **双模型** | `user_model`（她眼中的你）+ `self_model`（她自己的做法），都由她按真实反馈自行修正 |
-| **人格协同** | 稳定底色 + 初始设定静态，**表达调整**动态 —— 关系影响语气，改不动性格 |
-| **主动性** | 心跳检查 + 待处理意图；**"不行动"也是行为选择且留痕** |
-| **工具层** | 权限三档，调用全部落账，**不绑死任何 Agent 平台** |
+| **关系与情感** | 关系由事件流**确定性推导**（纯函数、可重放）；情感为显式数值记账 |
+| **认知与双模型** | `user_model` + `self_model` + **个人动态认知模型 V2.0**（三档测评、交叉矛盾验证、模型卡反推与有痕切换/回滚） |
+| **人格协同** | 稳定底色（sha256 守护）+ 初始设定静态，**表达调整**动态 —— 关系影响语气，改不动性格 |
+| **主动与跨端协同** | `companion_core` 主体账本 + 桌面/Web SSE 流式 + Android 多节点统一壳（局域网 / Tailscale / 云端网关 / 离线直连）+ Muse 微信心跳 |
+| **双向 MCP 与工具层** | 原生 stdio **MCP Server**（只读检索 + 待裁决提案）与 **MCP Client**（配置即发现），全量受 `read` / `write` / `execute` 三档权限控制 |
 
 ---
 
@@ -123,15 +115,26 @@ python src/main.py ui            # 打开本地聊天界面
 
 ### 不花钱先验证
 
-这些测试**完全离线**，不需要 API Key：
+一键运行全量离线测试套件（全程临时目录隔离，零模型调用、零 API 费用）：
 
 ```bash
-python src/selftest_memory.py
-python src/selftest_companion.py
-python src/selftest_persona_state.py
-python src/selftest_merge.py
-python src/selftest_tools.py
-python src/dryrun.py
+python -X utf8 tests/run_all.py
+python -X utf8 src/dryrun.py
+```
+
+### 作为 MCP Server 接入外部客户端
+
+在 Claude Desktop / Cursor 等支持 stdio MCP 的客户端中配置：
+
+```json
+{
+  "mcpServers": {
+    "gongsheng-companion": {
+      "command": "python",
+      "args": ["-X", "utf8", "src/mcp_server.py"]
+    }
+  }
+}
 ```
 
 > `src/selftest.py` 会在正式目录写真实数据库，需要 `--allow-real`。
@@ -656,6 +659,20 @@ execute   会执行本机命令（**默认关**）
   `python src\main.py selftest --clean`；**正式实验开始后，删原始数据等于毁掉实验**。
 - 任何可能删改数据的测试都**先在副本上跑**（`dryrun.py` 就是这么做的）。
 - **别把 `--clean` 类命令指向真实项目**；开发期我在这上面出过事（见实验记录 §11）。
+
+---
+
+## 15. 新增开放生态与多端能力（V1.1）
+
+- **标准 MCP 双向接入（零外部依赖，纯 Python 标准库 JSON-RPC 2.0）**：
+  - **MCP Server**（[`src/mcp_server.py`](src/mcp_server.py)）：通过 `python -X utf8 src/mcp_server.py` 启动 stdio MCP 服务，向 Claude Desktop / Cursor / Windsurf 等客户端暴露只读检索（`companion_memory_recall`、`companion_user_model`、`companion_state`）、资源视图（`companion://persona` 等）及待裁决提案入口（`companion_memory_propose` —— 写入 `companion_core` 待裁决账本，**不篡改原始对话与版本化记忆**）。
+  - **MCP Client**（[`src/tools/mcp_adapter.py`](src/tools/mcp_adapter.py)）：在 `config/settings.json` 的 `mcp_servers` 段配置外部 stdio MCP Server 后，启动时自动发现并接入工具注册表，受统一的 `read` / `write` / `execute` 权限档约束。
+- **SSE 流式对话与个人动态认知模型 V2.0**：
+  - [`src/webui.py`](src/webui.py) 提供 `/api/chat/stream`（`text/event-stream`），自动剥离 ```` ```tool ```` 协议块并向桌面/Web 界面实时推字；不支持流式的桥接环境自动回退 `/api/chat`。
+  - 支持三档个人动态认知测评（`quick` / `standard` / `v2_deep`）、模型卡反推与有痕安全切换。
+- **统一 Android 多节点客户端（`android/`）**：
+  - 所有网络节点（局域网 / Tailscale / Cloud Gateway / 本地直连兜底）共用同一套原生嵌入 WebUI 外壳，节点切换合并在「设置」页内，不再割裂对话界面。
+- **全量离线测试入口**：`python -X utf8 tests/run_all.py`（全隔离临时目录，零真实 API 费用）。
 
 ---
 

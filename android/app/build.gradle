@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ai.gongsheng.companion'
+    compileSdk 34
+
+    signingConfigs {
+        release {
+            def ksPropsFile = rootProject.file('keystore.properties')
+            if (ksPropsFile.exists()) {
+                def props = new Properties()
+                ksPropsFile.withInputStream { props.load(it) }
+                storeFile rootProject.file(props.getProperty('storeFile'))
+                storePassword props.getProperty('storePassword')
+                keyAlias props.getProperty('keyAlias')
+                keyPassword props.getProperty('keyPassword')
+            }
+        }
+    }
+
+    defaultConfig {
+        applicationId "ai.gongsheng.companion"
+        minSdk 24          // Android 7.0+，覆盖绝大多数设备
+        targetSdk 34
+        versionCode 11
+        versionName "1.1-release"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (rootProject.file('keystore.properties').exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// 打包时从 ../../src 自动同步最新 WebUI 资源到 APK assets/webui/（单一数据源，避免节点切换破坏前端设计）
+task syncWebuiAssets(type: Copy) {
+    from('../../src') {
+        include 'webui.html', 'webui.css', 'webui.js', 'webui_assessment.js', 'icon-192.png'
+    }
+    into 'src/main/assets/webui'
+}
+preBuild.dependsOn syncWebuiAssets
+
+// 刻意零第三方依赖：WebView / Cookie / UI 全部用框架 API。
+// APK-2 的 libtailscale（gomobile aar）是唯一计划中的增量。
+dependencies {}

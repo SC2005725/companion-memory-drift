@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        // 2026-11-21：本机网络实测 repo.maven.apache.org 不可达，
+        // 腾讯 maven-public（聚合 central/google）可达 → 插在 central 之前兜底。
+        // 海外用户可删除下面两行。
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        mavenCentral()
+    }
+}
+rootProject.name = "heci-companion"
+include ':app'

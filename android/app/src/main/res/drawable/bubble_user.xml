@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 用户气泡：浅蓝到浅绿渐变圆角 22，右下 8（配色对齐 webui 网页版的 me 变量） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:startColor="#FFE3EFFE" android:endColor="#FFE6F7F1" android:angle="315" />
+    <corners android:radius="22dp" android:bottomRightRadius="8dp" />
+</shape>

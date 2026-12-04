@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 鹤辞气泡：白底圆角 22，左下 8（配色对齐 webui 网页版的 bubble 变量） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F2FFFFFF" />
+    <corners android:radius="22dp" android:bottomLeftRadius="8dp" />
+</shape>

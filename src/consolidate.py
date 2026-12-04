@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import contextmanager
 
 import changelog as changelog_mod
 import memory as memory_mod
@@ -29,6 +30,30 @@ import storage
 from paths import CONSOLIDATE_PROMPT_FILE
 
 MAX_CONVERSATION_CHARS = 24000
+
+
+@contextmanager
+def _consolidate_budget(session):
+    """整理期放大输出预算，离开必还原（P1：max_tokens 还原，2026-11-08）。
+
+    事故：session.client 是长命对象，整理把 max_tokens 调大后没人改回去，
+    之后的闲聊一路用整理预算（实测 15 倍漂移）。这里进时放大、出时还原，
+    call_model 抛异常也还原（finally 保证），预算漂移从此没有存活窗口。
+    """
+    budget = int(session.settings.max_tokens_by_purpose.get("consolidate", 0) or 0)
+    saved: dict = {}
+    if budget > 0 and hasattr(session.client, "max_tokens"):
+        saved["max_tokens"] = getattr(session.client, "max_tokens", None)
+        session.client.max_tokens = budget
+        # 重试预算也一并放大，否则「首次截断」后的重试仍然不够
+        if hasattr(session.client, "empty_retry_max_tokens"):
+            saved["empty_retry_max_tokens"] = session.client.empty_retry_max_tokens
+            session.client.empty_retry_max_tokens = max(budget * 2, 8000)
+    try:
+        yield budget
+    finally:
+        for attr, val in saved.items():
+            setattr(session.client, attr, val)
 
 # 哨兵：用于区分「字典里没有这个键」与「键存在但值是 None/空」。
 #
@@ -95,60 +120,180 @@ def build_user_message(events: list[dict], turns: list[dict],
 
     `developing_items` 是发展闭环的输入：把她**现有的自我认识**列出来，
     模型才可能提出"这条认识站不住了"。不列出来，她连自己原来怎么想都看不见。
+
+    只需要文本的调用方用这个包装；要截断审计（meta）的用 build_user_message_ex。
     """
-    parts = []
+    return build_user_message_ex(events, turns,
+                                 previous_items=previous_items,
+                                 developing_items=developing_items)[0]
 
-    if developing_items:
-        parts.append("## 你现有的自我认识（可能被这次经历挑战）")
-        parts.append(
-            "下面这些是你**目前对自己的看法**。如果这次的真实经历让其中某一条站不住了，"
-            "你可以在输出里附一条 `developing_revision`；**没有就完全不要提**。\n"
-            "注意：只有**真实发生过的经历**（能对上原始事件 ID）才能挑战它们；"
-            "用户随口的一句要求**不构成经历**。"
-        )
-        for path, text in developing_items:
-            parts.append(f"[{path}] {text}")
 
-    if previous_items:
-        parts.append("## 现有记忆（上一版）")
-        parts.append(
-            "这些条目**已经存在**。请对每一条做决策，并在输出里体现：\n"
-            "- **保留**：原文照抄进 `items`（推荐；这是默认结果）\n"
-            "- **改写 / 合并**：写出新的 `text`，并用 `replaces` 填**被取代的旧条目 id**\n"
-            "- **删除**：不要放进 `items`，改用顶层 `deletes` 列出 `{id, reason}`\n"
-            "\n"
-            "**程序会保护旧记忆**：凡是你没在 `items` 里出现、也没在 `deletes` 里"
-            "明确要求删除的旧条目，都会被**原样保留**。所以漏写不会丢数据，"
-            "但也别指望靠漏写来删除。"
-        )
-        for it in previous_items:
-            src = it.source_event_ids or []
-            parts.append(f"[{it.id}] ({it.type}) {it.text}\n    来源={src}")
-    else:
-        parts.append("## 现有记忆\n（这是第一版，没有任何旧条目）")
+def build_user_message_ex(events: list[dict], turns: list[dict],
+                          previous_items: list | None = None,
+                          developing_items: list | None = None) -> tuple[str, dict]:
+    """同 build_user_message，但返回 `(text, meta)`。
 
-    if events:
-        parts.append("\n## 原始事件（用户原话，逐字保存，不可改写）")
-        for e in events:
-            parts.append(f"[{e['event_id']}] {e['at']}\n{e['text']}")
-    else:
-        parts.append("\n## 原始事件\n（本次没有任何原始事件）")
+    **雷 1 修复（2026-11-07）**：旧版对整段做 `text[:MAX]` —— 保头弃尾，
+    砍掉的正好是**本轮要整理的新对话**，而游标照样推进到最后一轮 →
+    最新对话被标成"已整理"，**静默永久丢失**。新版按「可再生程度」从低到高
+    决定牺牲谁：
 
-    if turns:
-        parts.append("\n## 对话记录")
-        for t in turns:
-            parts.append(f"#{t['seq']} 用户：{t['user']}\n   助手：{t['assistant']}")
-    else:
-        parts.append("\n## 对话记录\n（本次没有新对话）")
+      ① 原始事件（最老先弃）—— DB 里逐字存着，下一轮整理仍是全量带上，不丢；
+      ② 现有记忆（最老先弃）—— 版本文件里都在，下一轮还会再列出，不丢；
+      ③ 对话记录 —— **不可再生**：保尾弃头，且弃头会让游标回退
+         （见 resolve_cursor），被弃的轮次下一轮重新带入。宁重勿丢。
 
-    text = "\n".join(parts)
-    if len(text) > MAX_CONVERSATION_CHARS:
-        # 截断要显式告知模型，否则它会以为这就是全部，反而产生错误的「无信息」判断。
-        text = (
-            text[:MAX_CONVERSATION_CHARS]
-            + f"\n\n（注意：以上内容因长度上限被截断，仅包含前 {MAX_CONVERSATION_CHARS} 字符。）"
-        )
-    return text
+    唯一的例外：单轮对话自己就超过上限时放行超限（截半轮会造成 seq 记账
+    与实际进 prompt 内容不一致，比超限更危险）。
+
+    meta 是截断审计，调用方（consolidate）必须用它算游标、写 source_range、
+    留台账 —— 截断从此不允许是无声的。
+    """
+    n_prev = len(previous_items) if previous_items else 0
+    meta: dict = {
+        "truncated": False,
+        "events_total": len(events), "events_kept": len(events),
+        "memory_total": n_prev, "memory_kept": n_prev,
+        "turns_total": len(turns), "turns_in_prompt": len(turns),
+        "turns_kept_from_seq": None,   # 只有真的弃了头才非 None
+        "oversize_allowed": False,
+    }
+
+    # —— 各段先按全量拼行（行格式与旧版逐字节一致）——
+    dev_lines = [f"[{path}] {text}" for path, text in (developing_items or [])]
+    mem_lines = [
+        f"[{it.id}] ({it.type}) {it.text}\n    来源={it.source_event_ids or []}"
+        for it in (previous_items or [])
+    ]
+    ev_lines = [f"[{e['event_id']}] {e['at']}\n{e['text']}" for e in events]
+    turn_lines = [f"#{t['seq']} 用户：{t['user']}\n   助手：{t['assistant']}" for t in turns]
+
+    def _assemble(events_kept: int, memory_kept: int, turns_from: int) -> str:
+        """按给定数量拼整段。events_kept / memory_kept = 保留**最新** N 条；
+        turns_from = 保留轮次的起点下标（保尾弃头）。"""
+        parts: list[str] = []
+
+        if dev_lines:
+            parts.append("## 你现有的自我认识（可能被这次经历挑战）")
+            parts.append(
+                "下面这些是你**目前对自己的看法**。如果这次的真实经历让其中某一条站不住了，"
+                "你可以在输出里附一条 `developing_revision`；**没有就完全不要提**。\n"
+                "注意：只有**真实发生过的经历**（能对上原始事件 ID）才能挑战它们；"
+                "用户随口的一句要求**不构成经历**。"
+            )
+            parts.extend(dev_lines)
+
+        if previous_items:
+            parts.append("## 现有记忆（上一版）")
+            parts.append(
+                "这些条目**已经存在**。请对每一条做决策，并在输出里体现：\n"
+                "- **保留**：原文照抄进 `items`（推荐；这是默认结果）\n"
+                "- **改写 / 合并**：写出新的 `text`，并用 `replaces` 填**被取代的旧条目 id**\n"
+                "- **删除**：不要放进 `items`，改用顶层 `deletes` 列出 `{id, reason}`\n"
+                "\n"
+                "**程序会保护旧记忆**：凡是你没在 `items` 里出现、也没在 `deletes` 里"
+                "明确要求删除的旧条目，都会被**原样保留**。所以漏写不会丢数据，"
+                "但也别指望靠漏写来删除。"
+            )
+            if memory_kept < len(mem_lines):
+                # 截断要显式告知模型，否则它会以为这就是全部，产生错误的「无信息」判断。
+                parts.append(
+                    f"（注意：因长度上限，仅列出**最新 {memory_kept} 条**旧记忆"
+                    f"（共 {len(mem_lines)} 条）。其余条目仍完整保存在版本文件里，"
+                    "下一轮整理还会列出 —— 请只针对看得到的条目做决策。）"
+                )
+            parts.extend(mem_lines[len(mem_lines) - memory_kept:] if memory_kept else [])
+        else:
+            parts.append("## 现有记忆\n（这是第一版，没有任何旧条目）")
+
+        if events:
+            parts.append("\n## 原始事件（用户原话，逐字保存，不可改写）")
+            if events_kept < len(ev_lines):
+                parts.append(
+                    f"（注意：因长度上限，仅保留**最新 {events_kept} 条**原始事件"
+                    f"（共 {len(ev_lines)} 条）。更早的事件仍逐字存在数据库中，"
+                    "后续整理每次都会全量带上。）"
+                )
+            parts.extend(ev_lines[len(ev_lines) - events_kept:] if events_kept else [])
+        else:
+            parts.append("\n## 原始事件\n（本次没有任何原始事件）")
+
+        kept_turns = turn_lines[turns_from:]
+        if turns:
+            parts.append("\n## 对话记录")
+            if turns_from > 0:
+                parts.append(
+                    f"（注意：因长度上限，仅保留**最新 {len(kept_turns)} 轮**对话"
+                    f"（本轮共 {len(turn_lines)} 轮）。被省略的更早轮次**没有**被标记为"
+                    "已整理，下一轮整理会重新带入。）"
+                )
+            parts.extend(kept_turns)
+        else:
+            parts.append("\n## 对话记录\n（本次没有新对话）")
+
+        return "\n".join(parts)
+
+    full_events, full_memory = len(ev_lines), len(mem_lines)
+    text = _assemble(full_events, full_memory, 0)
+    if len(text) <= MAX_CONVERSATION_CHARS:
+        return text, meta
+
+    meta["truncated"] = True
+
+    # 2026-11-21 **重排裁剪优先级**（修「整理员失忆」恶性循环）：
+    # 旧版先弃事件、再弃记忆、最后才动对话 —— 实测 288 轮对话把 24000 预算吃光，
+    # events 0/24、memory 0/711：整理员每轮都看不到旧记忆和原始事件。
+    # 后果连锁：① 无法对照旧记忆去重 → 条目无界增长（584→711→740）→ 输入更爆；
+    # ② 情绪提案永远拿不到事件 ID → emotion 链路结构性不可能（提示词齐备也没用）。
+    # 新优先级：**对话最先裁**（它本来就是「弃头下轮重喂」的设计，游标回退零丢失）；
+    # 事件保最新 12 条（情绪提案的证据锚点）；旧记忆最新优先吃到子预算（去重窗口）。
+    _EVENTS_KEPT_MAX = 12          # 原始事件：保最新 12 条（证据锚点足够）
+    _MEMORY_SUB_BUDGET = 12000     # 旧记忆段子预算（字符）：最新条目优先
+    events_kept = min(full_events, _EVENTS_KEPT_MAX)
+
+    # 记忆：最新优先，吃到子预算为止（mem_lines 按条目顺序排列，最新在后）
+    memory_kept = full_memory
+    _mem_chars = 0
+    for _i in range(full_memory - 1, -1, -1):
+        _mem_chars += len(mem_lines[_i])
+        if _mem_chars > _MEMORY_SUB_BUDGET:
+            memory_kept = full_memory - 1 - _i
+            break
+
+    text = _assemble(events_kept, memory_kept, 0)
+
+    # ① 对话：保尾弃头，**至少保 1 轮**；单轮超限时放行超限。
+    turns_from = 0
+    while len(text) > MAX_CONVERSATION_CHARS and turns_from < len(turn_lines) - 1:
+        turns_from += 1
+        text = _assemble(events_kept, memory_kept, turns_from)
+
+    # ② 兜底：极端超限才动事件（保最新，从最老的开始弃）。
+    while len(text) > MAX_CONVERSATION_CHARS and events_kept > 0:
+        events_kept -= 1
+        text = _assemble(events_kept, memory_kept, turns_from)
+
+    meta["events_kept"] = events_kept
+    meta["memory_kept"] = memory_kept
+    meta["turns_in_prompt"] = len(turn_lines) - turns_from
+    if turns_from > 0:
+        meta["turns_kept_from_seq"] = turns[turns_from]["seq"]
+    meta["oversize_allowed"] = len(text) > MAX_CONVERSATION_CHARS
+    return text, meta
+
+
+def resolve_cursor(build_meta: dict, last_turn_seq: int | None) -> int | None:
+    """雷 1：根据截断审计算「下一轮从哪个 seq 之后取对话」（连续安全水位）。
+
+    - 没截断对话 → 水位 = 本轮最后一轮的 seq（与旧版行为一致）；
+    - 弃了头 → 水位回退到「首条进 prompt 的 seq - 1」：被弃的轮次下一轮重喂。
+      已喂过的尾巴也会跟着重喂一遍，靠「现有记忆」段去重 ——
+      **宁可重喂，不可静默丢失**，这是记忆系统的不变量。
+    """
+    kept_from = (build_meta or {}).get("turns_kept_from_seq")
+    if kept_from is not None:
+        return int(kept_from) - 1
+    return last_turn_seq
 
 
 def extract_json(text: str) -> dict:
@@ -504,6 +649,182 @@ def merge_items(payload: dict, known_event_ids: set[str], version: str,
 
 
 
+def _merge_segment_payloads(payloads: list[dict]) -> dict:
+    """M-6 v2（按条蒸馏）：把各段蒸馏的 payload 合并成一个。
+
+    items / deletes 拼接；emotion_revision / developing_revision 取**第一条**
+    非空提案（提示词规定每段最多一条，整轮也只消费一条）。
+    """
+    combined: dict = {"items": []}
+    deletes: list = []
+    for p in payloads:
+        if not isinstance(p, dict):
+            continue
+        items = p.get("items")
+        if isinstance(items, list):
+            combined["items"].extend(items)
+        dl = p.get("deletes")
+        if isinstance(dl, list):
+            deletes.extend(dl)
+    if deletes:
+        combined["deletes"] = deletes
+    for key in ("emotion_revision", "developing_revision"):
+        for p in payloads:
+            if isinstance(p, dict) and p.get(key):
+                combined[key] = p[key]
+                break
+    return combined
+
+
+# 跨段近重复折叠阈值（2026-11-21）。取值依据：对 v045（1003 条）实测
+# 文本归一化后的 difflib 相似度分布 —— 0.95 起仍能折叠 94 对，0.90 折叠 140 对；
+# 人工抽样 0.90 档全部是「同一事实换个说法」，不是不同事实。所以取 0.90。
+DEDUPE_SIMILARITY = 0.90
+
+
+def _dedupe_norm(text: str) -> str:
+    """折叠用的文本归一化：去空白/标点、统一小写。"""
+    import re
+    return re.sub(r"[\s，。；：、！？,.;:!?“”\"'（）()\[\]【】…—－-]", "",
+                  str(text or "").strip().lower())
+
+
+def collapse_near_duplicates(items: list[dict],
+                             threshold: float = DEDUPE_SIMILARITY) -> tuple[list[dict], int]:
+    """把**同类型**且文本相似度 ≥ 阈值的条目折叠成一条（M-6 v2 的放大器修复）。
+
+    ## 为什么需要（实测）
+
+    按条蒸馏每段都要求「保留：原文照抄进 items」。模型每段都会轻微改写，
+    而条目 id 是 `stable_item_id(type, text, src)` **内容派生**的 —— 改一个字就是
+    新 id，`merge_items` 又刻意「没声明 replaces 就原样保留」。
+    于是同一事实被 11 段各写一遍、全部留下：v045 里「用户提到 DeepSeek Harness」
+    ×17、「晚上工作过一年多」×13，近重复 171/1003（17%）。
+
+    后果不只是条目膨胀：整理提示词里旧记忆只吃 12000 字符（约 149 条），
+    重复条目把**真正不同的旧记忆挤出窗口** → 看得见的历史越来越薄 → 更容易再重复。
+
+    ## 折叠规则（保守优先，宁可少折不可错折）
+
+      1. 只折**同 type**（FACT 不会吃掉 EPISODE）；
+      2. 带 `replaces` 的条目**不参与**折叠 —— 它表达的是显式改写关系，不是复述；
+      3. 保留**文本更长**的那条（信息量更大），来源 `source_event_ids` **取并集**
+         （证据只增不减 —— 情绪提案要拿事件 ID，丢来源等于断链）；
+      4. 阈值默认 0.90，实测该档只命中同一事实的改写。
+
+    返回 (折叠后的 items, 折叠掉几条)。
+    """
+    import difflib
+
+    kept: list[dict] = []
+    kept_norm: list[str] = []
+    folded = 0
+
+    # 候选索引：(type, 归一化长度) → [kept 下标]。用于跳过长度差本身就不可能达标的对。
+    # 依据：difflib 的 ratio = 2M/(len1+len2)，而 M ≤ min，故
+    #   ratio ≤ 2·min/(min+max) ≥ 阈值  ⟺  min ≥ 阈值·max/(2-阈值)
+    # t=0.90 时下界是 0.818（**不是 0.90**，写 0.90 会漏掉 10 对）。
+    # 这是剪枝不是近似：被跳过的对原本也一定不达标，结果与全量两两比对逐条一致。
+    _len_factor = threshold / (2.0 - threshold)
+    buckets: dict[tuple[str, int], list[int]] = {}
+
+    def _bucket_add(idx: int) -> None:
+        key = (kept[idx].get("type") or "", len(kept_norm[idx]))
+        buckets.setdefault(key, []).append(idx)
+
+    def _bucket_drop(idx: int, old_len: int) -> None:
+        key = (kept[idx].get("type") or "", old_len)
+        lst = buckets.get(key)
+        if not lst:
+            return
+        try:
+            lst.remove(idx)
+        except ValueError:
+            pass
+        if not lst:
+            buckets.pop(key, None)
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if it.get("replaces"):
+            kept.append(it)
+            kept_norm.append(_dedupe_norm(it.get("text")))
+            _bucket_add(len(kept) - 1)
+            continue
+        norm = _dedupe_norm(it.get("text"))
+        if not norm:
+            kept.append(it)
+            kept_norm.append(norm)
+            _bucket_add(len(kept) - 1)
+            continue
+        n = len(norm)
+        # 边界都向下/向上各放宽 1，只放宽不收紧 —— 宁可多算一对，绝不漏掉达标对
+        lo = max(1, int(_len_factor * n))
+        hi = int(n / _len_factor) + 1
+        cand: list[int] = []
+        for key, idxs in buckets.items():
+            if key[0] != (it.get("type") or ""):
+                continue
+            if lo <= key[1] <= hi:
+                cand.extend(idxs)
+        # 升序 = 与「逐条顺序扫描、命中即停」完全同序，保证折叠结果可复现
+        cand.sort()
+        hit = None
+        for idx in cand:
+            if isinstance(kept[idx], dict) and kept[idx].get("replaces"):
+                continue
+            if difflib.SequenceMatcher(None, norm, kept_norm[idx]).ratio() >= threshold:
+                hit = idx
+                break
+        if hit is None:
+            kept.append(it)
+            kept_norm.append(norm)
+            _bucket_add(len(kept) - 1)
+            continue
+        target = kept[hit]
+        sources = list(dict.fromkeys(
+            [str(x) for x in (target.get("source_event_ids") or [])]
+            + [str(x) for x in (it.get("source_event_ids") or [])]))
+        target["source_event_ids"] = sources
+        if len(str(it.get("text") or "")) > len(str(target.get("text") or "")):
+            _old_len = len(kept_norm[hit])
+            target["text"] = it["text"]
+            kept_norm[hit] = norm
+            _bucket_drop(hit, _old_len)
+            _bucket_add(hit)
+        folded += 1
+    return kept, folded
+
+
+def _merge_segment_meta(seg_meta: list[dict]) -> dict:
+    """把各段的截断审计合并成「单次调用」的形状 —— source_range /
+    resolve_cursor / input_truncation 的消费方完全不用改。
+
+    游标语义：任何一段发生了对话截断，游标就回退到**最早**被截段的安全水位
+    （宁重勿丢；重喂的部分靠「现有记忆」段去重）。全部段都完整进 prompt 时
+    游标照常推进到最后一条。
+    """
+    rolled = [m.get("turns_kept_from_seq") for m in seg_meta
+              if m.get("turns_kept_from_seq") is not None]
+    return {
+        "truncated": any(m.get("truncated") for m in seg_meta),
+        # 口径修正（2026-11-21）：events_kept 与 events_total 必须同口径取 max，
+        # 否则日志会打出「events 132/27」这种保留数大于总数的读数（12 条 × 11 段 = 132）。
+        # 每段各自带的是同一批全量事件，逐段求和在这里没有语义；跨段总投喂量单独记
+        # 在 events_sent_total 里，需要看「一共喂了多少次」时用它。
+        "events_kept": max((m.get("events_kept", 0) for m in seg_meta), default=0),
+        "events_total": max((m.get("events_total", 0) for m in seg_meta), default=0),
+        "events_sent_total": sum(m.get("events_kept", 0) for m in seg_meta),
+        "memory_kept": max((m.get("memory_kept", 0) for m in seg_meta), default=0),
+        "memory_total": max((m.get("memory_total", 0) for m in seg_meta), default=0),
+        "turns_total": sum(m.get("turns_total", 0) for m in seg_meta),
+        "turns_in_prompt": sum(m.get("turns_in_prompt", 0) for m in seg_meta),
+        "turns_kept_from_seq": (min(rolled) if rolled else None),
+        "oversize_allowed": any(m.get("oversize_allowed") for m in seg_meta),
+    }
+
+
 def consolidate(session, *, note: str = "") -> dict:
     """执行一次记忆整理，产出新的记忆版本 + 与上一版的差异记录。
 
@@ -540,35 +861,104 @@ def consolidate(session, *, note: str = "") -> dict:
     except Exception:  # noqa: BLE001
         _dev_items = []
 
-    user_message = build_user_message(
-        events, new_turns,
-        previous_items=(previous.items if previous is not None else None),
-        developing_items=_dev_items,
-    )
-    messages = [
-        {"role": "system", "content": prompt_body},
-        {"role": "user", "content": user_message},
-    ]
+    # 雷 1：必须用 _ex 拿截断审计 —— 游标只能推进到「真正进过 prompt」的安全水位，
+    # 否则被截断的对话会被谎报为已整理，静默永久丢失。
+
+    # M-6 v2（2026-11-21）：按条蒸馏。settings.consolidate.segment_turns > 0 且
+    # 积压轮次超过段长时，把新对话**拆段、逐段聚焦蒸馏**，再合并进同一版本。
+    # 每段都是完整管线（原始事件 + 记忆摘要 + 本段对话）—— 合并走既有 merge_items，
+    # 版本/changelog/游标语义全部不变。积压 ≤段长时行为与旧版完全一致。
+    seg_size = 0
+    try:
+        _cs = getattr(session.settings, "consolidate", None) or {}
+        seg_size = int(_cs.get("segment_turns") or 0)
+    except Exception:  # noqa: BLE001 — 配置坏了就退回单次调用
+        seg_size = 0
+
+    payloads: list[dict] = []
+    seg_meta: list[dict] = []
+    seg_cost: list[int] = []
+    reply_model = ""
+    build_meta: dict = {}
 
     import chat as chat_mod
 
-    # 整理任务需要比对话大得多的输出预算。
-    #
-    # 实测事故：整理 34 轮对话时，deepseek-flash（推理模型）**思考单独就吃了 3201 个 token
-    # 还没结束**，`finish_reason='length'`、`content` 为空 —— 整个整理直接失败。
-    # 原因：整理要一次性读完整段对话 + 全部原始事件，推理量远大于单轮闲聊。
-    # 所以按用途取预算（settings.json 的 max_tokens_by_purpose.consolidate）。
-    budget = int(session.settings.max_tokens_by_purpose.get("consolidate", 0) or 0)
-    if budget > 0 and hasattr(session.client, "max_tokens"):
-        session.client.max_tokens = budget
-        # 重试预算也一并放大，否则「首次截断」后的重试仍然不够
-        if hasattr(session.client, "empty_retry_max_tokens"):
-            session.client.empty_retry_max_tokens = max(budget * 2, 8000)
+    if seg_size > 0 and len(new_turns) > seg_size:
+        segments = [new_turns[i:i + seg_size]
+                    for i in range(0, len(new_turns), seg_size)]
+        storage.log_line(
+            f"consolidate 按条蒸馏 v2：{len(new_turns)} 轮拆 {len(segments)} 段"
+            f"（每段 ≤{seg_size} 轮）")
+        for si, seg in enumerate(segments):
+            user_message_i, meta_i = build_user_message_ex(
+                events, seg,
+                previous_items=(previous.items if previous is not None else None),
+                developing_items=_dev_items,
+            )
+            seg_meta.append(meta_i)
+            if meta_i.get("truncated"):
+                storage.log_line(
+                    f"  段{si + 1} 输入超限：turns {meta_i['turns_in_prompt']}/"
+                    f"{meta_i['turns_total']}（本段被弃轮次下轮重喂）")
+            messages_i = [
+                {"role": "system", "content": prompt_body},
+                {"role": "user", "content": user_message_i},
+            ]
+            with _consolidate_budget(session):
+                called_i = chat_mod.call_model(session, messages_i,
+                                               purpose="consolidate")
+            reply_model = called_i["reply"].model or reply_model
+            seg_cost.append(int(called_i.get("cost_micro_yuan") or 0))
+            payloads.append(extract_json(called_i["reply"].text))
+        payload = _merge_segment_payloads(payloads)
+        # 跨段近重复折叠（2026-11-21）：11 段各自改写同一事实 → 同一个故事 17 条。
+        # 折在 merge 之后、进 merge_items 之前：此时才有「全量候选」可比较。
+        _items_before = len(payload.get("items") or [])
+        payload["items"], _folded = collapse_near_duplicates(payload.get("items") or [])
+        if _folded:
+            storage.log_line(
+                f"  近重复折叠：{_items_before} → {len(payload['items'])} 条"
+                f"（折叠 {_folded}，同类型 + 相似度 ≥{DEDUPE_SIMILARITY}，来源取并集）")
+        build_meta = _merge_segment_meta(seg_meta)
+        # 合成等价的 reply / cost：返回字典与下游消费方形状不变
+        from types import SimpleNamespace as _NS
+        reply = _NS(text=json.dumps(payload, ensure_ascii=False),
+                    model=reply_model,
+                    usage=_NS(prompt_tokens=0, completion_tokens=0))
+        cost_micro_yuan = sum(seg_cost)
+        if build_meta["truncated"]:
+            storage.log_line(
+                f"consolidate 按条蒸馏合并审计：events {build_meta['events_kept']}/"
+                f"{build_meta['events_total']}，memory {build_meta['memory_kept']}/"
+                f"{build_meta['memory_total']}，turns {build_meta['turns_in_prompt']}/"
+                f"{build_meta['turns_total']}")
+    else:
+        # 旧路径：单次全量调用（积压 ≤段长 或 segment_turns=0）
+        user_message, build_meta = build_user_message_ex(
+            events, new_turns,
+            previous_items=(previous.items if previous is not None else None),
+            developing_items=_dev_items,
+        )
+        if build_meta["truncated"]:
+            storage.log_line(
+                f"consolidate 输入截断：events {build_meta['events_kept']}/"
+                f"{build_meta['events_total']}，memory {build_meta['memory_kept']}/"
+                f"{build_meta['memory_total']}，turns {build_meta['turns_in_prompt']}/"
+                f"{build_meta['turns_total']}（游标见 source_range，被弃轮次下轮重喂）"
+            )
+        messages = [
+            {"role": "system", "content": prompt_body},
+            {"role": "user", "content": user_message},
+        ]
+        with _consolidate_budget(session):
+            called = chat_mod.call_model(session, messages, purpose="consolidate")
+        reply = called["reply"]
+        reply_model = reply.model
+        payload = extract_json(reply.text)
+        cost_micro_yuan = int(called.get("cost_micro_yuan") or 0)
 
-    called = chat_mod.call_model(session, messages, purpose="consolidate")
-    reply = called["reply"]
-
-    payload = extract_json(reply.text)
+    # 整理任务需要比对话大得多的输出预算（进段前放大、离开还原 —— 见
+    # _consolidate_budget 与上方的实测事故注释；分段模式每段各自放大还原）。
     known = {e["event_id"] for e in events}
     # V1.1：本次整理的**统一时间戳**。同一次整理里所有新条目共用它，
     # 保证「同一批记忆的时间一致」，便于事后按批次追溯。
@@ -601,17 +991,34 @@ def consolidate(session, *, note: str = "") -> dict:
     # B16 的强制执行点在 merge_items 内部（那里才有 replaces / deletes 的声明），
     # 见 memory.enforce_traceable_removal。
 
+    # 雷 1：source_range 现在如实记录 ——
+    #   conversation_from_seq / turns_used = 实际进 prompt 的范围（from 可能大于
+    #     窗口首条：头被截过）；
+    #   conversation_to_seq = 连续安全水位（resolve_cursor）：弃头时它回退到
+    #     首条进 prompt 的 seq-1，下一轮从这里重喂，宁重勿丢；
+    #   input_truncation = 截断审计原样留档，事后可审计"这一版到底看见了什么"。
+    last_seq = (all_turns[-1]["seq"] if all_turns else None)
+    _kept_from = build_meta.get("turns_kept_from_seq")
     source_range = {
-        "conversation_from_seq": (new_turns[0]["seq"] if new_turns else None),
-        "conversation_to_seq": (all_turns[-1]["seq"] if all_turns else None),
-        "conversation_turns_used": len(new_turns),
-        "raw_events_used": len(events),
+        "conversation_from_seq": (_kept_from if _kept_from is not None
+                                  else (new_turns[0]["seq"] if new_turns else None)),
+        "conversation_to_seq": resolve_cursor(build_meta, last_seq),
+        "conversation_turns_used": build_meta["turns_in_prompt"],
+        "raw_events_used": build_meta["events_kept"],
+        "input_truncation": {
+            k: build_meta[k] for k in (
+                "truncated", "events_kept", "events_total",
+                "memory_kept", "memory_total",
+                "turns_total", "turns_in_prompt",
+                "turns_kept_from_seq", "oversize_allowed",
+            )
+        },
     }
 
     mv = memory_mod.MemoryVersion(
         version=version,
         created_at=storage.now_local(),
-        model=reply.model,
+        model=reply_model,
         items=items,
         source_range=source_range,
         previous_version=(previous.version if previous else None),
@@ -623,7 +1030,7 @@ def consolidate(session, *, note: str = "") -> dict:
     storage.record_memory_version(
         session.conn,
         version=version,
-        model=reply.model,
+        model=reply_model,
         item_count=len(items),
         file=saved["file"],
         file_sha256=saved["sha256"],
@@ -739,7 +1146,7 @@ def consolidate(session, *, note: str = "") -> dict:
         "developing_revision": revision_result,
         "emotion_revision": emotion_result,
         "reply": reply,
-        "cost_micro_yuan": called["cost_micro_yuan"],
+        "cost_micro_yuan": cost_micro_yuan,
         "prompt_sha256": prompt_sha,
         "previous": previous.version if previous else None,
     }
