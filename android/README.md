@@ -51,7 +51,7 @@ gradle wrapper --gradle-version 8.7     # 首次生成 wrapper
   与 100.64.0.0/10（webui.py:182-205），本次零代码改动
 - ✅ **APK-1 已构建成功（2026-11-21，ZCode 本机工具链）**：`assembleDebug` 33 任务全过，
   aapt2 badging 验证包名 `ai.gongsheng.companion` / 标签 `鹤辞` / minSdk 24 / targetSdk 34。
-  构建环境见 `/c/Users/teng/tools/android-env.sh`（JDK17 Temurin + SDK 34 + Gradle 8.7，
+  构建环境见 `（本地路径）`（JDK17 Temurin + SDK 34 + Gradle 8.7，
   均在用户目录，未写系统 PATH）。gradle.properties 含 `android.overridePathCheck=true`
   （项目路径含中文的官方逃生口）。首次依赖下载走 dl.google.com 官方 + 腾讯 maven-public
   镜像（本机网络：dl.google.com/腾讯可达，mavenCentral/gradle.org/github 不可达）
