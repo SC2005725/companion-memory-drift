@@ -3,7 +3,7 @@
     <string name="app_name">鹤辞</string>
     <string name="config_title">鹤辞 · 多节点连接设置</string>
     <string name="config_version">v1.0 · 双链路自动切换 / 一键配对 / 直连兜底</string>
-    <string name="config_hint" formatted="false">支持配置本地主机与云端 Gateway 双节点（至少填一个）：\n  · 在家直连  http://192.168.x.x:8901\n  · 外网 tailnet  https://<tailnet-host>.ts.net:8445\n  · 云端 Gateway  https://你的Gateway地址\n\n本地令牌查看：notepad %LOCALAPPDATA%\\xiaoman\\webui-token</string>
+    <string name="config_hint" formatted="false">支持配置本地主机与云端 Gateway 双节点（至少填一个）：\n  · 在家直连  http://192.168.x.x:8901\n  · 外网 tailnet  https://your-tailnet.ts.net:8445\n  · 云端 Gateway  https://你的Gateway地址\n\n本地令牌查看：notepad %LOCALAPPDATA%\\xiaoman\\webui-token</string>
     <string name="config_local_url_hint">本地主机地址（如 http://192.168.1.3:8901）</string>
     <string name="config_local_token_hint">本地主机令牌（webui-token）</string>
     <string name="config_cloud_url_hint">云端 Gateway 地址（可选，如 https://gw.example.com）</string>
